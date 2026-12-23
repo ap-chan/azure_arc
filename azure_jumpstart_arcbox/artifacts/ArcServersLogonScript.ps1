@@ -1023,7 +1023,7 @@ if ($Env:flavor -ne 'DevOps') {
             try {
                 $sshPrivateKey = Get-Content -Path "$Env:USERPROFILE\.ssh\id_rsa" -Raw
                 $sshPrivateKeySecure = ConvertTo-SecureString -String $sshPrivateKey -AsPlainText -Force
-                Set-AzKeyVaultSecret -VaultName $keyVaultName -Name 'nestedLinuxSSHPrivateKey' -SecretValue $sshPrivateKeySecure -ContentType 'application/x-pem-file' | Out-Null
+                Set-AzKeyVaultSecret -VaultName $keyVaultName -Name 'nestedLinuxSSHPrivateKey' -SecretValue $sshPrivateKeySecure -ContentType 'application/x-pem-file' -ErrorAction Stop | Out-Null
                 Write-Output "Stored nested Linux SSH private key in Key Vault '$keyVaultName' as secret 'nestedLinuxSSHPrivateKey'."
             } catch {
                 Write-Warning "Could not store nested Linux SSH private key in Key Vault '$keyVaultName': $($_.Exception.Message)"
