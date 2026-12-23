@@ -19,6 +19,7 @@ $azureLocation = $env:azureLocation
 $resourceGroup = $env:resourceGroup
 $resourceTags = $env:resourceTags
 $namingPrefix = $env:namingPrefix
+$keyVaultName = $env:keyVaultName
 
 # Determine ARM endpoint based on Azure environment (Gov vs Commercial)
 $azureEnvironment = $env:azureEnvironment
@@ -1012,6 +1013,24 @@ if ($Env:flavor -ne 'DevOps') {
         ssh-keygen -t rsa -N '' -f $Env:USERPROFILE\.ssh\id_rsa
 
         Copy-Item -Path "$Env:USERPROFILE\.ssh\id_rsa.pub" -Destination "$Env:TEMP\authorized_keys"
+
+        # Store the generated SSH private key in Key Vault so it can be retrieved later to log
+        # in to the nested Linux VMs (e.g. arcva-Ubuntu-01/02). The Client VM managed identity
+        # holds the Key Vault Administrator role at resource-group scope, so it can write the
+        # secret. Retrieve it later with:
+        #   Get-AzKeyVaultSecret -VaultName <vault> -Name nestedLinuxSSHPrivateKey -AsPlainText
+        if ($keyVaultName) {
+            try {
+                $sshPrivateKey = Get-Content -Path "$Env:USERPROFILE\.ssh\id_rsa" -Raw
+                $sshPrivateKeySecure = ConvertTo-SecureString -String $sshPrivateKey -AsPlainText -Force
+                Set-AzKeyVaultSecret -VaultName $keyVaultName -Name 'nestedLinuxSSHPrivateKey' -SecretValue $sshPrivateKeySecure -ContentType 'application/x-pem-file' | Out-Null
+                Write-Output "Stored nested Linux SSH private key in Key Vault '$keyVaultName' as secret 'nestedLinuxSSHPrivateKey'."
+            } catch {
+                Write-Warning "Could not store nested Linux SSH private key in Key Vault '$keyVaultName': $($_.Exception.Message)"
+            }
+        } else {
+            Write-Warning 'keyVaultName environment variable not set; skipping upload of nested Linux SSH private key to Key Vault.'
+        }
 
         # Automatically accept unseen keys but will refuse connections for changed or invalid hostkeys.
         Add-Content -Path "$Env:USERPROFILE\.ssh\config" -Value 'StrictHostKeyChecking=accept-new'
