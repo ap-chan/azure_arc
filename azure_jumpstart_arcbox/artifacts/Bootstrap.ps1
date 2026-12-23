@@ -191,20 +191,38 @@ Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force
 # 'No match found' even when the module exists. Trusting it first resolves the issue.
 Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
 
-Install-Module -Name Microsoft.PowerShell.PSResourceGet -Force -AllowClobber
-
-# Pin Az-modules at known-working versions. Do NOT update to latest: newer Az.Accounts
-# bundles Azure.Identity 1.17.x, whose ManagedIdentityCredential.GetTokenAsync fails to
-# load under Windows PowerShell 5.1 (.NET Framework) with
-# "Method 'GetTokenAsync' ... does not have an implementation", breaking
-# Connect-AzAccount -Identity. Pinning Az.Accounts 5.3.1 keeps a compatible Azure.Identity.
+# Install the modules from a child powershell.exe, never from this process.
+# Microsoft.PowerShell.PSResourceGet 1.3+ bundles its own Azure.Core/Azure.Identity and registers an
+# AssemblyResolve handler. Once it runs inside this Windows PowerShell 5.1 (.NET Framework) process,
+# the Azure.* assemblies that Az.Accounts loads later get mixed with PSResourceGet's copies and
+# Connect-AzAccount -Identity fails with "Method 'GetTokenAsync' in type
+# 'Azure.Identity.ManagedIdentityCredential' ... does not have an implementation".
 # (see: https://github.com/microsoft/azure_arc/issues/3359).
-Install-PSResource -Name Az.Accounts -Version 5.3.1 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
-Install-PSResource -Name Az.KeyVault -Version 6.4.1 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
-Install-PSResource -Name Az.Compute -Version 11.1.0 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
-Install-PSResource -Name Az.Resources -Version 9.0.0 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
-Install-PSResource -Name Az.Storage -Version 9.4.0  -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
-Install-PSResource -Name Microsoft.PowerShell.SecretManagement -Version 1.1.2 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+$moduleInstallScript = {
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Install-Module -Name Microsoft.PowerShell.PSResourceGet -Force -AllowClobber
+
+        # Pin Az-modules at known-working versions. Do NOT update to latest: newer Az.Accounts
+        # bundles Azure.Identity 1.17+, which is not compatible with Windows PowerShell 5.1.
+        Install-PSResource -Name Az.Accounts -Version 5.3.1 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+        Install-PSResource -Name Az.KeyVault -Version 6.4.1 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+        Install-PSResource -Name Az.Compute -Version 11.1.0 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+        Install-PSResource -Name Az.Resources -Version 9.0.0 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+        Install-PSResource -Name Az.Storage -Version 9.4.0  -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+        Install-PSResource -Name Microsoft.PowerShell.SecretManagement -Version 1.1.2 -Scope AllUsers -Quiet -AcceptLicense -TrustRepository -Reinstall
+    } catch {
+        [Console]::Error.WriteLine("Module installation failed: $($_.Exception.Message)")
+        exit 1
+    }
+}
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $moduleInstallScript
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "FATAL: PowerShell module installation failed (exit code $LASTEXITCODE). Cannot proceed."
+    Stop-Transcript
+    exit 1
+}
 
 # Import the exact pinned versions so the known-good Azure.Identity is loaded.
 Import-Module Az.Accounts -RequiredVersion 5.3.1 -Force
